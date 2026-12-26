@@ -1,0 +1,5 @@
+{
+  "identifier": "lyrics",
+  "windows": ["lyrics"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

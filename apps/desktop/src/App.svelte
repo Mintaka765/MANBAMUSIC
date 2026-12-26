@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { Likes } from './lib/likes';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import QRCode from 'qrcode';
   import Lyrics from './lib/Lyrics.svelte';
@@ -52,8 +53,6 @@
     seekPlayer,
     setRepeat,
     setVolume,
-    likeSong,
-    likedSongs,
     toggleLyrics,
     toggleShuffle,
   } from './lib/api';
@@ -108,31 +107,10 @@
   /** 外部改队列后 +1，让待播清单刷新 */
   let queueVersion = $state(0);
 
-  /** 已喜欢的曲目 id；红心状态以服务端为准，本地只做乐观更新 */
-  let likedIds = $state<Set<number>>(new Set());
-
-  async function toggleLike() {
-    const track = current;
-    if (!track) return;
-    const next = !likedIds.has(track.id);
-    // 先改本地，再发请求；失败回滚
-    const optimistic = new Set(likedIds);
-    if (next) optimistic.add(track.id);
-    else optimistic.delete(track.id);
-    likedIds = optimistic;
-    try {
-      await likeSong(track.id, next);
-    } catch {
-      const revert = new Set(likedIds);
-      if (next) revert.delete(track.id);
-      else revert.add(track.id);
-      likedIds = revert;
-    }
-  }
   let lyric = $state<LyricTrack | null>(null);
   let repeat = $state<'off' | 'all' | 'one'>('off');
   let shuffle = $state(false);
-  let lyricsOpen = $state(false);
+  const captions = new BroadcastChannel('desktop-lyrics');
   let stageOpen = $state(false);
   let settingsOpen = $state(false);
   let queueOpen = $state(false);
@@ -173,28 +151,14 @@
   ];
   let active = $state('search');
 
-  // 已经在本次会话里查过的曲目，避免重复请求（非响应式）
-  const likeChecked = new Set<number>();
-
-  // 当前曲目变化时补查一次红心状态：恢复队列、点歌单播放都不会经过列表同步
-  (() => {
-    const id = current?.id;
-    if (!id || likeChecked.has(id)) return;
-    likeChecked.add(id);
-    let stale = false;
-    likedSongs([id])
-      .then((liked) => {
-        if (stale || liked.length === 0) return;
-        const next = new Set(likedIds);
-        for (const value of liked) next.add(value);
-        likedIds = next;
-      })
-      .catch(() => {
-        likeChecked.delete(id);
-      });
-    return () => {
-      stale = true;
-    };
+  const likes = $derived(profile ? new Likes() : null);
+  $effect(() => {
+    const session = likes;
+    const track = current;
+    if (!session || !track || track.path) return;
+    untrack(() => session.load([track])).catch(() => {
+      if (session === likes && track === current) showNotice('暂时无法获取喜欢状态');
+    });
   });
 
 
@@ -211,6 +175,9 @@
 
   onMount(() => {
     themeStore.init();
+    captions.onmessage = ({ data }) => {
+      if (data === 'ready') publishLyrics();
+    };
 
     const timer = setInterval(async () => {
       try {
@@ -235,18 +202,24 @@
     })();
 
     return () => {
+      captions.close();
       clearInterval(timer);
       if (pollTimer) clearInterval(pollTimer);
     };
   });
 
+  // 两个窗口共用同一份已对齐的译文，桌面窗只单独读取播放时钟。
+  let loadingLyrics = $state(false);
+  function publishLyrics() {
+    captions.postMessage({ id: current?.id, title: current?.name,
+      loading: loadingLyrics, lines: $state.snapshot(lyric?.lines ?? []) });
+  }
   // 当前曲目变化 → 拉一次歌词
   $effect(() => {
     const track = current;
-    if (!track) {
-      lyric = null;
-      return;
-    }
+    lyric = null;
+    loadingLyrics = !!track && !track.path;
+    if (!track || track.path) return;
     let cancelled = false;
     getLyric(track.id)
       .then((value) => {
@@ -254,11 +227,16 @@
       })
       .catch(() => {
         if (!cancelled) lyric = null;
+      })
+      .finally(() => {
+        if (!cancelled) loadingLyrics = false;
       });
     return () => {
       cancelled = true;
     };
   });
+
+  $effect(publishLyrics);
 
   async function runSearch() {
     if (!query.trim()) return;
@@ -363,19 +341,17 @@
   }
 
   async function setLikedTrack(track: Track) {
-    const next = !likedIds.has(track.id);
-    const optimistic = new Set(likedIds);
-    if (next) optimistic.add(track.id);
-    else optimistic.delete(track.id);
-    likedIds = optimistic;
+    const session = likes;
+    if (!session) return showNotice('请先登录');
     try {
-      await likeSong(track.id, next);
+      const next = await session.toggle(track);
+      if (next === undefined || session !== likes) return;
+      for (const list of playlists) {
+        if (list.specialType === 5) playlistCache.delete(list.id);
+      }
       showNotice(next ? '已收藏' : '已取消收藏');
     } catch (cause) {
-      const revert = new Set(likedIds);
-      if (next) revert.delete(track.id);
-      else revert.add(track.id);
-      likedIds = revert;
+      if (session !== likes) return;
       showNotice(cause instanceof Error ? cause.message : String(cause));
     }
   }
@@ -431,7 +407,7 @@
     }
 
     items.push({
-      label: likedIds.has(track.id) ? '取消收藏' : '收藏',
+      label: likes?.has(track.id) ? '取消收藏' : '收藏',
       icon: 'heart',
       onselect: () => void setLikedTrack(track),
     });
@@ -832,9 +808,8 @@
   }
 
   async function flipLyrics() {
-    lyricsOpen = !lyricsOpen;
     try {
-      await toggleLyrics(lyricsOpen);
+      await toggleLyrics();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     }
@@ -1047,6 +1022,7 @@
         </div>
       {:else if top?.kind === 'artist'}
         <ArtistView
+          {likes}
           artist={top.artist}
           albums={top.albums}
           tab={top.tab}
@@ -1123,6 +1099,7 @@
         <!-- 歌手页自带列表（热门歌曲 / 专辑 Tab），这里不要重复渲染 -->
         {#if top?.kind !== 'artist'}
           <TrackList
+            {likes}
             {tracks}
             currentId={current?.id ?? null}
             playing={snapshot.state === 'playing'}
@@ -1156,8 +1133,8 @@
       onseek={seek}
       onvolume={(volume) => setVolume(volume)}
       onqueue={() => (queueOpen = !queueOpen)}
-      liked={current ? likedIds.has(current.id) : false}
-      onlike={toggleLike}
+      liked={!!current && !!likes?.has(current.id)}
+      onlike={() => current && setLikedTrack(current)}
     />
   </div>
 </div>
@@ -2098,9 +2075,6 @@
       transform: translate(-50%, 0);
     }
   }</style>
-
-
-
 
 
 

@@ -407,6 +407,15 @@ struct LyricLineDto {
     end_ms: u64,
     text: String,
     translation: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    words: Vec<LyricWordDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LyricWordDto {
+    start_ms: u64,
+    text: String,
 }
 
 #[derive(Serialize)]
@@ -833,7 +842,7 @@ fn current_media_track(state: &AppState) -> Option<MediaTrack> {
 // ---------------------------------------------------------------------------
 
 static LYRICS_CLICK_THROUGH: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(true);
+    std::sync::atomic::AtomicBool::new(false);
 
 fn ensure_lyrics_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
     if let Some(window) = app.get_webview_window("lyrics") {
@@ -843,7 +852,8 @@ fn ensure_lyrics_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, 
     let window =
         WebviewWindowBuilder::new(app, "lyrics", WebviewUrl::App("index.html#lyrics".into()))
             .title("Manbamusic Lyrics")
-            .inner_size(900.0, 220.0)
+            .visible(false)
+            .inner_size(960.0, 200.0)
             .decorations(false)
             .transparent(true)
             // WebView 层默认可能是不透明白底，显式给全透明色
@@ -858,12 +868,13 @@ fn ensure_lyrics_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, 
 
     // 贴屏幕底部居中
     if let Ok(Some(monitor)) = window.current_monitor() {
-        let size = monitor.size();
+        let area = monitor.work_area();
         let scale = monitor.scale_factor();
-        let width = 900.0_f64;
-        let x = (size.width as f64 / scale - width) / 2.0;
-        let y = size.height as f64 / scale - 220.0 - 80.0;
-        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+        let width = (area.size.width as f64 / scale).min(960.0);
+        let _ = window.set_size(tauri::LogicalSize::new(width, 200.0));
+        let x = area.position.x + (area.size.width as i32 - (width * scale) as i32) / 2;
+        let y = area.position.y + (area.size.height as i32 - (232.0 * scale) as i32).max(0);
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     }
 
     let _ = window
@@ -876,9 +887,9 @@ fn ensure_lyrics_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, 
 /// 必须是 async：同步命令跑在主线程上，而建窗口和 `current_monitor()`
 /// 都需要主线程处理，同步调用会自己等自己。
 #[tauri::command]
-async fn toggle_lyrics(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+async fn toggle_lyrics(app: tauri::AppHandle, enabled: Option<bool>) -> Result<(), String> {
     let window = ensure_lyrics_window(&app)?;
-    if enabled {
+    if enabled.unwrap_or_else(|| !window.is_visible().unwrap_or(false)) {
         window.show().map_err(|err| err.to_string())?;
     } else {
         window.hide().map_err(|err| err.to_string())?;
@@ -886,7 +897,7 @@ async fn toggle_lyrics(app: tauri::AppHandle, enabled: bool) -> Result<(), Strin
     Ok(())
 }
 
-/// 点击穿透开关：默认穿透（鼠标能点到下面的应用），关掉后可以拖动窗口。
+/// 默认可拖动和调节样式，锁定后通过托盘解锁。
 #[tauri::command]
 async fn set_lyrics_click_through(app: tauri::AppHandle, ignore: bool) -> Result<(), String> {
     LYRICS_CLICK_THROUGH.store(ignore, std::sync::atomic::Ordering::Relaxed);
@@ -1730,6 +1741,17 @@ async fn get_lyric(state: State<'_, AppState>, id: u64) -> Result<LyricDto, Stri
                 end_ms: line.end_ms,
                 text: line.text,
                 translation: line.translation,
+                words: if track.has_yrc {
+                    line.words
+                        .into_iter()
+                        .map(|word| LyricWordDto {
+                            start_ms: word.start_ms,
+                            text: word.text,
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
             })
             .collect(),
     })
@@ -1997,7 +2019,7 @@ fn main() {
                                     LYRICS_CLICK_THROUGH.load(std::sync::atomic::Ordering::Relaxed);
                                 LYRICS_CLICK_THROUGH
                                     .store(!current, std::sync::atomic::Ordering::Relaxed);
-                                if let Ok(window) = ensure_lyrics_window(app) {
+                                if let Some(window) = app.get_webview_window("lyrics") {
                                     let _ = window.set_ignore_cursor_events(!current);
                                 }
                             }
@@ -2053,6 +2075,20 @@ fn main() {
                         new Promise(r=>setTimeout(r,1200))\
                         .then(()=>I('smoke_report',{value:'SMOKE_OK:rows='+document.querySelectorAll('.tracks li').length}))\
                         .catch(e=>I('smoke_report',{value:'SMOKE_ERR:'+e}))";
+                    if std::env::var("MANBAMUSIC_SMOKE").as_deref() == Ok("lyrics") {
+                        let overlay = ensure_lyrics_window(window.app_handle()).expect("lyrics");
+                        overlay.show().expect("show lyrics");
+                        std::thread::sleep(Duration::from_secs(2));
+                        overlay.eval(include_str!("lyrics-smoke.js")).expect("eval lyrics");
+                        std::thread::sleep(Duration::from_secs(45));
+                        println!("SMOKE_TIMEOUT");
+                        std::process::exit(3);
+                    }
+                    let script = if std::env::var("MANBAMUSIC_SMOKE").as_deref() == Ok("likes") {
+                        include_str!("likes-smoke.js")
+                    } else {
+                        script
+                    };
                     if window.eval(script).is_err() {
                         println!("SMOKE_EVAL_FAILED");
                         std::process::exit(2);
@@ -2118,9 +2154,6 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");
 }
-
-
-
 
 
 

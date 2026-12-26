@@ -1,10 +1,12 @@
 <script lang="ts">
   import { coverUrl } from './api';
   import TrackList from './TrackList.svelte';
+  import type { Likes } from './likes';
   import type { ArtistAlbum, ArtistDetail, Track } from './types';
 
   let {
     artist,
+    likes,
     albums = null,
     tab = 'songs',
     loadingAlbums = false,
@@ -17,6 +19,7 @@
     onplayall,
   }: {
     artist: ArtistDetail;
+    likes: Likes | null;
     albums?: ArtistAlbum[] | null;
     tab?: 'songs' | 'albums';
     loadingAlbums?: boolean;
@@ -62,6 +65,7 @@
 
 {#if tab === 'songs'}
   <TrackList
+    {likes}
     tracks={artist.hotSongs}
     {currentId}
     {playing}

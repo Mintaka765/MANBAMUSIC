@@ -227,7 +227,7 @@
       </div>
     {/if}
     </button>
-    {#if track}
+    {#if track && !track.path}
       <button
         class="like"
         class:on={liked}
@@ -709,7 +709,7 @@
   }
 
   .like.on {
-    color: var(--accent);
+    color: var(--danger);
   }
 
   .like.on :global(svg) {
@@ -730,7 +730,6 @@
   .volume-track:active {
     cursor: grabbing;
   }</style>
-
 
 
 

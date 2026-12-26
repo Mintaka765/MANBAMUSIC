@@ -26,6 +26,8 @@ export const TOKEN_NAMES = [
   'font-mono',
   'font-lyric',
   'lyric-text',
+  'lyric-ink',
+  'lyric-highlight',
   'lyric-shadow',
 ] as const;
 
@@ -94,6 +96,8 @@ export function deriveTheme(seed: ThemeSeed, scheme = schemeOf(seed)): ThemeToke
       "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
     // 桌面歌词窗永远压在别的窗口上，固定浅色文字 + 强阴影，跟主题深浅无关
     'lyric-text': '#ffffff',
+    'lyric-ink': '#15161b',
+    'lyric-highlight': '#ffdb89',
     'lyric-shadow': '0 2px 12px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.95)',
   };
 }
@@ -112,5 +116,4 @@ export function themeFromSeed(
 export function textContrast(theme: Theme): number {
   return contrast(theme.tokens.text, theme.tokens.bg);
 }
-
 

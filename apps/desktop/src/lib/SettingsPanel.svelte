@@ -1,5 +1,7 @@
 <script lang="ts">
   import { getSettings, saveSettings } from './api';
+  import CaptionSettings from './CaptionSettings.svelte';
+  let captions = $state(false);
   import type { AppSettings, AudioLevel } from './types';
 
   let {
@@ -23,7 +25,7 @@
   let saving = $state(false);
 
   $effect(() => {
-    if (!open) return;
+    if (!open) { captions = false; return; }
     void getSettings()
       .then((value) => (settings = value))
       .catch(() => {});
@@ -50,13 +52,17 @@
       if (event.target === event.currentTarget) onclose();
     }}
   >
-    <div class="card" role="dialog" aria-label="设置">
+    <div class="card" class:captions role="dialog" aria-label="设置">
       <header>
-        <h2>设置</h2>
+        {#if captions}<button class="link" onclick={() => captions = false}>← 设置</button>{/if}
+        <h2>{captions ? '桌面歌词' : '设置'}</h2>
         <span class="state">{saving ? '保存中…' : ''}</span>
         <button class="close" aria-label="关闭设置" onclick={onclose}>✕</button>
       </header>
 
+      {#if captions}
+        <CaptionSettings />
+      {:else}
       <section>
         <p class="label">在线播放音质</p>
         <div class="options">
@@ -99,12 +105,15 @@
       <section>
         <p class="label">外观</p>
         <button class="link" onclick={ontheme}>打开主题选择器 →</button>
+        <button class="link" style="margin-left:20px" onclick={() => captions = true}>桌面歌词样式 →</button>
       </section>
+      {/if}
     </div>
   </div>
 {/if}
 
 <style>
+  .card.captions { width: min(540px, 100%); max-height: 92vh; }
   .backdrop {
     position: fixed;
     inset: 0;

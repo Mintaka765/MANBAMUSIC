@@ -35,6 +35,7 @@ export interface LyricLine {
   endMs: number;
   text: string;
   translation: string | null;
+  words?: { startMs: number; text: string }[];
 }
 
 export interface LyricTrack {

@@ -271,7 +271,7 @@ export async function toggleShuffle(enabled: boolean): Promise<QueueState | null
   return invoke<QueueState>('toggle_shuffle', { enabled });
 }
 
-export async function toggleLyrics(enabled: boolean): Promise<void> {
+export async function toggleLyrics(enabled?: boolean): Promise<void> {
   if (isDesktop) await invoke('toggle_lyrics', { enabled });
 }
 
@@ -307,7 +307,6 @@ export async function playlistTracks(id: number): Promise<Track[]> {
   if (!isDesktop) return [];
   return invoke<Track[]>('playlist_tracks', { id });
 }
-
 
 
 

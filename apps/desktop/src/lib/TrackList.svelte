@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { coverUrl } from './api';
+  import Icon from './Icon.svelte';
+  import type { Likes } from './likes';
   import type { Track } from './types';
 
   let {
     tracks,
+    likes,
     currentId = null,
     playing = true,
     onplay,
@@ -14,6 +17,7 @@
     oncontext,
   }: {
     tracks: Track[];
+    likes: Likes | null;
     currentId?: number | null;
     playing?: boolean;
     onplay: (track: Track, index: number) => void;
@@ -47,6 +51,17 @@
   const start = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
   const end = $derived(Math.min(total, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN));
   const visible = $derived(tracks.slice(start, end));
+
+  // 滚动停下后只查可见区和预渲染行，避免长歌单逐行发请求。
+  $effect(() => {
+    const session = likes;
+    const rows = visible;
+    if (!session || !rows.length) return;
+    const timer = setTimeout(() => {
+      session.load(rows).catch(() => console.warn('暂时无法获取列表喜欢状态'));
+    }, 100);
+    return () => clearTimeout(timer);
+  });
 
   function onScroll(event: Event) {
     scrollTop = (event.currentTarget as HTMLElement).scrollTop;
@@ -137,7 +152,12 @@
                 <span class="thumb placeholder">{track.name.slice(0, 1)}</span>
               {/if}
               <span class="main">
-                <span class="title">{track.name}</span>
+                <span class="title-line">
+                  <span class="title">{track.name}</span>
+                  {#if !track.path && likes?.has(track.id)}
+                    <span class="liked" role="img" aria-label="已喜欢"><Icon name="heart" size={13} /></span>
+                  {/if}
+                </span>
                 <span class="meta">
                   {#each track.artists as artist, index (index)}
                     {#if index > 0}<span class="sep"> / </span>{/if}
@@ -339,6 +359,22 @@
     min-width: 0;
   }
 
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .liked {
+    display: flex;
+    flex: none;
+    color: var(--danger);
+  }
+
+  .liked :global(svg) {
+    fill: currentColor;
+  }
+
   .title {
     font-family: var(--font-ui);
     font-size: 14px;
@@ -409,7 +445,6 @@
     text-decoration: underline;
     text-underline-offset: 2px;
   }</style>
-
 
 
 
